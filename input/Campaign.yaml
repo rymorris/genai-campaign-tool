@@ -1,0 +1,19 @@
+products:
+  - id: "hydro-boost-serum"
+    name: "HydroBoost Serum"
+    description: >
+      Lightweight daily moisturizing serum with hyaluronic acid and vitamin B5.
+      Suitable for all skin types. Absorbs in seconds and leaves no greasy residue.
+
+  - id: "glow-spf50"
+    name: "Glow SPF 50 Sunscreen"
+    description: >
+      Tinted mineral sunscreen with SPF 50 and vitamin C.
+      Provides broad-spectrum UV protection while evening out skin tone.
+      Reef-safe formula, suitable for all skin tones.
+
+region: "North America"
+locale: "en-US"
+audience: "Women 25-40 interested in clean beauty and science-backed skincare"
+message: "Unlock your best skin this summer"
+brandTone: "warm, confident, and science-backed"
