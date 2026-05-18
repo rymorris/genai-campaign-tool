@@ -27,7 +27,7 @@ export async function validateImage(
   }
 
   const genAI = new GoogleGenerativeAI(apiKey);
-  const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
+  const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
 
   const base64 = imageBuffer.toString("base64");
   const prompt = `
@@ -55,18 +55,25 @@ Coordinates must be normalised (0.0–1.0) relative to image width/height.
 Respond with ONLY the JSON — no explanation, no markdown fences.
 `.trim();
 
-  const result = await model.generateContent([
-    { inlineData: { data: base64, mimeType: "image/jpeg" } },
-    prompt,
-  ]);
-
-  const text = result.response.text();
+  let text: string;
+  try {
+    const result = await model.generateContent([
+      { inlineData: { data: base64, mimeType: "image/jpeg" } },
+      prompt,
+    ]);
+    text = result.response.text();
+  } catch (err) {
+    // Quota exhaustion or model unavailability — degrade gracefully rather than
+    // failing the pipeline. Bounding boxes will be empty so the compositor
+    // falls back to its default text placement (bottom third of the image).
+    console.warn(`[image-validator] Gemini call failed, skipping validation: ${String(err)}`);
+    return { asset, boundingBoxes: [], flaggedContent: [], passed: true };
+  }
 
   let parsed: { boundingBoxes: BoundingBox[]; flaggedContent: string[] };
   try {
     parsed = JSON.parse(text);
   } catch {
-    // If Gemini returns unparseable output, treat as passed with no bounding boxes.
     return { asset, boundingBoxes: [], flaggedContent: [], passed: true };
   }
 

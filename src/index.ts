@@ -22,7 +22,7 @@ program
   .option("--output <path>",  "Directory to write generated creatives",       "./output")
   .option("--dry-run",        "Validate inputs and print plan without calling any APIs", false)
   .option("--skip-expand",    "Only generate the 1:1 base image, skip ratio expansion", false)
-  .option("--no-validate",    "Skip the Gemini Vision validation step", false)
+  .option("--skip-validate",  "Skip the Gemini Vision validation step", false)
   .action(async (opts) => {
     // --- Load and validate the campaign brief ---
     const briefPath = path.resolve(opts.brief);
@@ -106,7 +106,7 @@ program
     try {
       await run(brief, config, briefPath, {
         skipExpand:   opts.skipExpand,
-        skipValidate: !opts.validate,
+        skipValidate: opts.skipValidate,
       });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
