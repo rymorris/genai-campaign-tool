@@ -1,5 +1,8 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import pino from "pino";
 import { ValidationResult, GeneratedAsset, BoundingBox } from "../schema/pipeline-run";
+
+const logger = pino({ level: "info" });
 
 // Sends a generated image to Gemini Vision to:
 // 1. Detect the product within the image (bounding box)
@@ -61,12 +64,13 @@ Respond with ONLY the JSON — no explanation, no markdown fences.
   ]);
 
   const text = result.response.text();
+  logger.info({ productName, rawResponse: text }, "Gemini bounding box response");
 
   let parsed: { boundingBoxes: BoundingBox[]; flaggedContent: string[] };
   try {
     parsed = JSON.parse(text);
   } catch {
-    // If Gemini returns unparseable output, treat as passed with no bounding boxes.
+    logger.warn({ productName, rawResponse: text }, "Gemini returned unparseable response, skipping bounding boxes");
     return { asset, boundingBoxes: [], flaggedContent: [], passed: true };
   }
 
@@ -77,6 +81,8 @@ Respond with ONLY the JSON — no explanation, no markdown fences.
   const boundingBoxes: BoundingBox[] = Array.isArray(parsed.boundingBoxes)
     ? parsed.boundingBoxes
     : [];
+
+  logger.info({ productName, boundingBoxes, flaggedContent }, "Parsed bounding box result");
 
   return {
     asset,
