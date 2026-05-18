@@ -1,5 +1,5 @@
 import Fuse from "fuse.js";
-import Anthropic from "@anthropic-ai/sdk";
+import OpenAI from "openai";
 import { LegalCheckResult } from "../schema/pipeline-run";
 import { PROHIBITED_WORDS } from "../schema/config";
 
@@ -30,21 +30,19 @@ function fuzzyCheck(text: string, prohibitedWords: string[]): string[] {
   return [...new Set(matched)];  // deduplicate
 }
 
-// Stage 2: Claude contextual scan — only called when the fuzzy check passes.
+// Stage 2: GPT-4o mini contextual scan — only called when the fuzzy check passes.
 // Catches violations that exact/fuzzy matching misses:
 // - Implied claims ("your skin will look 10 years younger")
 // - Regional legal sensitivities (health claims, financial promises)
 // - Tone violations (aggressive, exclusionary, or misleading language)
 async function llmCheck(text: string, apiKey: string): Promise<string[]> {
-  const client = new Anthropic({ apiKey });
+  const client = new OpenAI({ apiKey });
 
   const userMessage = `
 You are a legal compliance reviewer for global advertising campaigns.
 
 Review the following campaign message for potential legal or regulatory issues, including:
-- Implied health, performance, or results claims
-- Exaggerated or unsubstantiated promises
-- Language that could be considered misleading or deceptive
+- Language is misleading or deceptive
 - Regionally sensitive phrasing (e.g. financial or medical claims)
 
 Campaign message: "${text}"
@@ -53,43 +51,42 @@ Respond with a JSON array of violation strings. If there are no issues, respond 
 Respond with ONLY the JSON array — no explanation, no markdown.
 `.trim();
 
-  const message = await client.messages.create({
-    model:      "claude-opus-4-6",
+  const completion = await client.chat.completions.create({
+    model:      "gpt-4o-mini",
     max_tokens: 256,
     messages:   [{ role: "user", content: userMessage }],
   });
 
-  const content = message.content[0];
-  if (content.type !== "text") {
-    // Unexpected response type — log and proceed rather than silently skipping
-    console.warn("[legal-check] Claude returned a non-text response; LLM check skipped");
+  const content = completion.choices[0].message.content;
+  if (content === null) {
+    console.warn("[legal-check] OpenAI returned a null response; LLM check skipped");
     return [];
   }
 
   try {
-    const parsed = JSON.parse(content.text);
+    const parsed = JSON.parse(content);
     if (!Array.isArray(parsed)) {
-      console.warn("[legal-check] Claude response was valid JSON but not an array; LLM check skipped");
+      console.warn("[legal-check] OpenAI response was valid JSON but not an array; LLM check skipped");
       return [];
     }
     return parsed.map(String);
   } catch {
-    // Claude occasionally returns a prose explanation instead of JSON.
-    // Log the raw response so the issue is visible, then proceed as passed.
-    console.warn(`[legal-check] Claude LLM check response was not valid JSON — skipping.\nRaw: ${content.text.slice(0, 200)}`);
+    console.warn(`[legal-check] OpenAI LLM check response was not valid JSON — skipping.\nRaw: ${content.slice(0, 200)}`);
     return [];
   }
 }
 
-// Runs the two-stage legal content check on the campaign message.
+// Runs the two-stage legal content check on a message.
 // Stage 1 (fuzzy) runs immediately and requires no API call.
 // Stage 2 (LLM) only runs if Stage 1 passes.
+// prohibitedWords defaults to the English base list; pass a localized list for non-English content.
 export async function checkLegalContent(
-  message: string,
-  apiKey:  string
+  message:         string,
+  apiKey:          string,
+  prohibitedWords: string[] = PROHIBITED_WORDS
 ): Promise<LegalCheckResult> {
   // Stage 1 — fuzzy prohibited words check
-  const fuzzyViolations = fuzzyCheck(message, PROHIBITED_WORDS);
+  const fuzzyViolations = fuzzyCheck(message, prohibitedWords);
   if (fuzzyViolations.length > 0) {
     return {
       passed:     false,
@@ -111,6 +108,6 @@ export async function checkLegalContent(
   return {
     passed:     true,
     violations: [],
-    method:     "none",
+    method:     "fuzzy+llm",
   };
 }

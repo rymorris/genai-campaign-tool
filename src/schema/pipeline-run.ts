@@ -41,12 +41,22 @@ export const ValidationResultSchema = z.object({
 
 export type ValidationResult = z.infer<typeof ValidationResultSchema>;
 
+// Localized product name and campaign message for a single locale.
+export const LocalizedCopySchema = z.object({
+  localizedProductName: z.string(),
+  localizedMessage:     z.string(),
+});
+
+export type LocalizedCopy = z.infer<typeof LocalizedCopySchema>;
+
 // Result of the legal content check on the campaign message.
 export const LegalCheckResultSchema = z.object({
   passed:     z.boolean(),
   violations: z.array(z.string()),
-  // "fuzzy" means a violation was caught locally before any LLM call was made
-  method:     z.enum(["fuzzy", "llm", "none"]),
+  // "fuzzy"     — violation caught by local fuzzy match; LLM was never called
+  // "llm"       — fuzzy passed; violation caught by LLM contextual check
+  // "fuzzy+llm" — both stages ran and passed; no violations found
+  method:     z.enum(["fuzzy", "llm", "fuzzy+llm"]),
 });
 
 export type LegalCheckResult = z.infer<typeof LegalCheckResultSchema>;
@@ -68,6 +78,11 @@ export const RunReportSchema = z.object({
   assetsGenerated:     z.number(),
   assetsFailed:        z.array(z.string()),
   complianceWarnings:  z.array(z.string()),
+  localizationErrors:  z.array(z.object({
+    productId:  z.string(),
+    locale:     z.string(),
+    violations: z.array(z.string()),
+  })).default([]),
   outputDir:           z.string(),
   durationSeconds:     z.number(),
   completedAt:         z.string(),  // ISO 8601 timestamp

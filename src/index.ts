@@ -20,7 +20,6 @@ program
   .requiredOption("--brief <path>",  "Path to the campaign brief (JSON or YAML)")
   .option("--assets <path>",  "Directory containing existing product assets", "./input/assets")
   .option("--output <path>",  "Directory to write generated creatives",       "./output")
-  .option("--locale <code>",  "Locale code for copy overlay",                 "en-US")
   .option("--dry-run",        "Validate inputs and print plan without calling any APIs", false)
   .option("--skip-expand",    "Only generate the 1:1 base image, skip ratio expansion", false)
   .option("--no-validate",    "Skip the Gemini Vision validation step", false)
@@ -56,7 +55,7 @@ program
       process.exit(1);
     }
 
-    const briefResult = CampaignBriefSchema.safeParse({ ...parsed as Record<string, unknown>, locale: opts.locale });
+    const briefResult = CampaignBriefSchema.safeParse(parsed);
     if (!briefResult.success) {
       console.error("Invalid campaign brief:");
       briefResult.error.issues.forEach((issue) =>
@@ -73,7 +72,7 @@ program
         console.log(`  • ${p.name} (${p.id})`)
       );
       console.log(`\n  Region:   ${brief.region}`);
-      console.log(`  Locale:   ${brief.locale}`);
+      console.log(`  Locales:  ${brief.locales.join(", ")}`);
       console.log(`  Audience: ${brief.audience}`);
       console.log(`  Message:  "${brief.message}"\n`);
       console.log("No API calls made. Exiting.\n");

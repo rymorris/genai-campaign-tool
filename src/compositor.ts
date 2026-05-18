@@ -119,10 +119,14 @@ function pickTextRegion(
   };
 }
 
+// Opacity of the dark scrim rendered behind the text. Must match buildTextSvg.
+const SCRIM_ALPHA = 0.25;
+
 // --- WCAG contrast selection ---
 
-// Samples the average RGB in the text placement region and picks the brand color
-// that meets WCAG AA contrast (≥4.5:1 for normal text).
+// Samples the average RGB in the text placement region, applies the scrim
+// blend to get the actual rendered background luminance, then picks the brand
+// color that meets WCAG AA contrast (≥4.5:1 for normal text).
 // Falls back to black or white if neither brand color meets the threshold.
 async function pickTextColor(
   imageBuffer: Buffer,
@@ -135,16 +139,19 @@ async function pickTextColor(
     .raw()
     .toBuffer({ resolveWithObject: true });
 
-  const bgLuminance = averageLuminance(data);
+  // Account for the dark scrim: text sits on top of rgba(0,0,0,SCRIM_ALPHA),
+  // so the effective background is darker than the raw image sample.
+  const rawLuminance    = averageLuminance(data);
+  const scrimLuminance  = rawLuminance * (1 - SCRIM_ALPHA);
 
   const primaryLum   = hexToLuminance(primaryHex);
   const secondaryLum = hexToLuminance(secondaryHex);
 
-  if (contrastRatio(bgLuminance, primaryLum) >= 4.5) return primaryHex;
-  if (contrastRatio(bgLuminance, secondaryLum) >= 4.5) return secondaryHex;
+  if (contrastRatio(scrimLuminance, primaryLum) >= 4.5) return primaryHex;
+  if (contrastRatio(scrimLuminance, secondaryLum) >= 4.5) return secondaryHex;
 
-  // Fallback: standard black or white
-  return bgLuminance > 0.179 ? "#000000" : "#FFFFFF";
+  // Fallback: standard black or white against the scrimmed background
+  return scrimLuminance > 0.179 ? "#000000" : "#FFFFFF";
 }
 
 function averageLuminance(rawRgb: Buffer): number {
@@ -207,7 +214,7 @@ function buildTextSvg(
   <rect
     x="${region.x}" y="${region.y}"
     width="${region.width}" height="${region.height}"
-    fill="rgba(0,0,0,0.25)" rx="8"
+    fill="rgba(0,0,0,${SCRIM_ALPHA})" rx="8"
   />
   <text
     x="${textX}" y="${textY}"

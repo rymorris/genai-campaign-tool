@@ -141,11 +141,12 @@ async function padAndOutpaint(
     .png()
     .toBuffer();
 
-  // DALL-E 2 edits only supports 1024×1024. The padded image and mask are
-  // scaled to 1024×1024 before sending; the caller receives a square output
-  // which should be resized to the true target dimensions if needed for production.
-  const squarePadded = await sharp(paddedImage).resize(1024, 1024).png().toBuffer();
-  const squareMask   = await sharp(maskBuffer).resize(1024, 1024).png().toBuffer();
+  const outpainted = await dalle.outpaint(paddedImage, maskBuffer, visualPrompt, targetW, targetH);
 
-  return dalle.outpaint(squarePadded, squareMask, visualPrompt, 1024, 1024);
+  // Resize to exact target dimensions — the API snaps to its nearest supported size,
+  // which may not match exactly (e.g. 1536×1024 vs 1920×1080). Cover-crop from center.
+  return sharp(outpainted)
+    .resize(targetW, targetH, { fit: "cover", position: "center" })
+    .jpeg({ quality: 90 })
+    .toBuffer();
 }

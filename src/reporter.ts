@@ -20,6 +20,7 @@ export class RunLogger {
   private assetsGenerated = 0;
   private assetsFailed: string[] = [];
   private complianceWarnings: string[] = [];
+  private localizationErrors: { productId: string; locale: string; violations: string[] }[] = [];
 
   info(message: string, context?: Record<string, unknown>): void {
     logger.info(context ?? {}, message);
@@ -53,6 +54,11 @@ export class RunLogger {
     logger.warn({ warning: message }, "Brand compliance warning");
   }
 
+  recordLocalizationError(productId: string, locale: string, violations: string[]): void {
+    this.localizationErrors.push({ productId, locale, violations });
+    logger.warn({ productId, locale, violations }, "Localized copy contains prohibited words");
+  }
+
   writeReport(
     briefPath: string,
     productsProcessed: string[],
@@ -63,8 +69,9 @@ export class RunLogger {
       productsProcessed,
       assetsReused:       this.assetsReused,
       assetsGenerated:    this.assetsGenerated,
-      assetsFailed:       this.assetsFailed,
-      complianceWarnings: this.complianceWarnings,
+      assetsFailed:        this.assetsFailed,
+      complianceWarnings:  this.complianceWarnings,
+      localizationErrors:  this.localizationErrors,
       outputDir,
       durationSeconds:    Math.round((Date.now() - this.startTime) / 100) / 10,
       completedAt:        new Date().toISOString(),

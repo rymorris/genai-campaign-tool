@@ -20,7 +20,7 @@ export const CampaignBriefSchema = z.object({
     .array(ProductSchema)
     .min(2, "Brief must include at least 2 products"),
   region: z.string().min(1, "Target region is required"),
-  locale: z.string().default("en-US"),
+  locales: z.array(z.string().min(1)).min(1, "At least one locale is required").default(["en-US"]),
   audience: z.string().min(1, "Target audience description is required"),
   message: z.string().min(1, "Campaign message is required"),
   brandTone: z.string().default("professional and approachable"),

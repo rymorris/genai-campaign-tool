@@ -13,7 +13,9 @@ products:
       Reef-safe formula, suitable for all skin tones.
 
 region: "North America"
-locale: "en-US"
+locales:
+  - "en-US"
+  - "fr-CA"
 audience: "Women 25-40 interested in clean beauty and science-backed skincare"
-message: "Unlock your best skin this summer"
+message: "Protect your skin this summer"
 brandTone: "warm, confident, and science-backed"

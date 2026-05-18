@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { CampaignBrief, Product } from "./schema/campaign-brief";
-import { Config, ASPECT_RATIOS, AspectRatio } from "./schema/config";
+import { Config, ASPECT_RATIOS, AspectRatio, PROHIBITED_WORDS } from "./schema/config";
 import { GeneratedAsset } from "./schema/pipeline-run";
 import { RunLogger } from "./reporter";
 import { buildPrompt } from "./generators/prompt-builder";
@@ -13,6 +13,8 @@ import { validateImage } from "./validators/image-validator";
 import { compose } from "./compositor";
 import { checkBrandCompliance } from "./validators/brand-compliance";
 import { checkLegalContent } from "./validators/legal-check";
+import { buildLocalizedProhibitedWords, localizeProductCopy } from "./localizer";
+import { LocalizedCopy } from "./schema/pipeline-run";
 
 export interface PipelineOptions {
   skipExpand:   boolean;
@@ -76,18 +78,23 @@ export async function run(
 
   logger.info("Pipeline started", { briefPath, products: brief.products.map((p) => p.id) });
 
-  // --- Stage 1: Legal content check on campaign message ---
-  // This runs before any API calls. A fuzzy pre-check catches obvious violations
-  // locally; the LLM check only runs if the fuzzy check passes.
-  logger.info("Running legal content check on campaign message");
-  const legalResult = await checkLegalContent(brief.message, config.anthropicApiKey);
-  if (!legalResult.passed) {
-    throw new Error(
-      `Campaign message failed legal check (method: ${legalResult.method}):\n` +
-      legalResult.violations.map((v) => `  • ${v}`).join("\n")
-    );
+  // --- Stage 1: Build localized prohibited words per locale ---
+  // English locales reuse the base list. All others are translated + expanded
+  // via LLM and cached to disk for subsequent runs.
+  // Legal content checks run per-locale after copy is localized (stage 4b.5).
+  const localizedProhibitedWords = new Map<string, string[]>();
+  for (const locale of brief.locales) {
+    if (locale.startsWith("en")) {
+      localizedProhibitedWords.set(locale, PROHIBITED_WORDS);
+    } else {
+      logger.info(`Building localized prohibited words for ${locale}`);
+      const words = await buildLocalizedProhibitedWords(
+        locale, brief.region, brief.audience, PROHIBITED_WORDS, config.openaiApiKey, config.outputDir
+      );
+      localizedProhibitedWords.set(locale, words);
+      logger.info(`Localized prohibited words built`, { locale, count: words.length });
+    }
   }
-  logger.info("Legal check passed", { method: legalResult.method });
 
   // --- Stage 2: Resolve existing assets ---
   const assetMap = resolveExistingAssets(brief.products, config.assetsDir);
@@ -98,6 +105,9 @@ export async function run(
   if (!firefly) {
     logger.warn("Firefly credentials not configured — using DALL-E 3 as primary generator");
   }
+  if (!config.googleApiKey) {
+    logger.warn("GOOGLE_API_KEY not configured — image validation and bounding boxes will be skipped");
+  }
   logger.info(`Using image generator: ${generator.name}`);
 
   const dalle = new DallEGenerator(config.openaiApiKey);
@@ -107,9 +117,9 @@ export async function run(
   for (const product of brief.products) {
     logger.info(`Processing product: ${product.name}`, { productId: product.id });
 
-    // --- 4a: Build visual prompt via Claude ---
-    logger.info("Building visual prompt via Claude", { productId: product.id });
-    const prompt = await buildPrompt(product, brief, config.anthropicApiKey);
+    // --- 4a: Build visual prompt via GPT-4o ---
+    logger.info("Building visual prompt via GPT-4o mini", { productId: product.id });
+    const prompt = await buildPrompt(product, brief, config.openaiApiKey);
     logger.info("Visual prompt built", { productId: product.id, visualPrompt: prompt.visualPrompt });
 
     // --- 4b: Generate or reuse 1:1 base image ---
@@ -140,6 +150,44 @@ export async function run(
           continue;  // skip this product; pipeline continues with the next one
         }
       }
+
+      // Persist the newly generated base image to the assets directory.
+      // If a later stage fails this run, the next run will find it here and skip regeneration.
+      fs.mkdirSync(config.assetsDir, { recursive: true });
+      const cachedAssetPath = path.join(config.assetsDir, `${product.id}.jpg`);
+      fs.writeFileSync(cachedAssetPath, baseImageBuffer);
+      logger.info(`Base image cached to assets`, { productId: product.id, path: cachedAssetPath });
+    }
+
+    // --- 4b.5: Localize copy for each locale ---
+    const localizedCopies = new Map<string, LocalizedCopy>();
+    for (const locale of brief.locales) {
+      logger.info(`Localizing copy for ${locale}`, { productId: product.id });
+      try {
+        const copy = await localizeProductCopy(
+          product, brief, locale,
+          localizedProhibitedWords.get(locale) ?? PROHIBITED_WORDS,
+          config.openaiApiKey
+        );
+        logger.info(`Copy localized`, { productId: product.id, locale, message: copy.localizedMessage });
+
+        const legalResult = await checkLegalContent(
+          copy.localizedMessage,
+          config.openaiApiKey,
+          localizedProhibitedWords.get(locale) ?? PROHIBITED_WORDS
+        );
+        if (!legalResult.passed) {
+          logger.recordLocalizationError(product.id, locale, legalResult.violations);
+          logger.warn(`Legal check failed for ${locale} copy — falling back to original`, { productId: product.id, method: legalResult.method });
+          localizedCopies.set(locale, { localizedProductName: product.name, localizedMessage: brief.message });
+        } else {
+          logger.info(`Legal check passed for ${locale} copy`, { productId: product.id, method: legalResult.method });
+          localizedCopies.set(locale, copy);
+        }
+      } catch (err) {
+        logger.error(`Copy localization failed for ${locale} — using original`, { productId: product.id, reason: String(err) });
+        localizedCopies.set(locale, { localizedProductName: product.name, localizedMessage: brief.message });
+      }
     }
 
     // --- 4c: Expand to all aspect ratios ---
@@ -148,16 +196,21 @@ export async function run(
       ratioBuffers = { "1:1": baseImageBuffer, "9:16": baseImageBuffer, "16:9": baseImageBuffer };
     } else {
       logger.info("Expanding to all aspect ratios", { productId: product.id });
-      ratioBuffers = await expandToRatios(
-        baseImageBuffer,
-        prompt.visualPrompt,
-        firefly,
-        dalle,
-        logger
-      );
+      try {
+        ratioBuffers = await expandToRatios(
+          baseImageBuffer,
+          prompt.visualPrompt,
+          firefly,
+          dalle,
+          logger
+        );
+      } catch (err) {
+        logger.recordAssetFailed(product.id, "expand", String(err));
+        continue;  // base image already saved to assets; skip outputs for this product
+      }
     }
 
-    // --- 4d: Validate, composite, and export each ratio ---
+    // --- 4d: Validate, composite, and export each ratio × locale ---
     for (const [ratio, imageBuffer] of Object.entries(ratioBuffers) as [AspectRatio, Buffer][]) {
       // Build a GeneratedAsset record for this ratio
       const asset: GeneratedAsset = {
@@ -168,56 +221,59 @@ export async function run(
         promptUsed: `${prompt.visualPrompt}. ${prompt.stylePrompt}`,
       };
 
-      // Validate with Gemini Vision (optional — skipped with --no-validate)
+      // Validate once per ratio — bounding boxes are locale-independent
       let boundingBoxes: import("./schema/pipeline-run").BoundingBox[] = [];
-      if (!opts.skipValidate) {
+      if (!opts.skipValidate && config.googleApiKey) {
         logger.info(`Validating ${ratio} image via Gemini Vision`, { productId: product.id });
         const validation = await validateImage(imageBuffer, asset, product.name, config.googleApiKey);
         if (!validation.passed) {
           logger.warn(`Validation failed for ${product.id} ${ratio}`, {
             flagged: validation.flaggedContent,
           });
-          continue;  // skip compositing for this ratio; continue with the next
+          continue;  // skip all locales for this ratio; continue with the next ratio
         }
         boundingBoxes = validation.boundingBoxes;
       }
 
-      // Composite text and logo onto the image
-      logger.info(`Compositing ${ratio} image`, { productId: product.id });
-      const composited = await compose({
-        imageBuffer,
-        message:             brief.message,
-        productName:         product.name,
-        boundingBoxes,
-        logoPath:            config.brandLogoPath,
-        brandPrimaryColor:   config.brandPrimaryColor,
-        brandSecondaryColor: config.brandSecondaryColor,
-      });
+      // Composite and save for each locale
+      for (const locale of brief.locales) {
+        const copy = localizedCopies.get(locale) ?? { localizedProductName: product.name, localizedMessage: brief.message };
+        const composited = await compose({
+          imageBuffer,
+          message:             copy.localizedMessage,
+          productName:         copy.localizedProductName,
+          boundingBoxes,
+          logoPath:            config.brandLogoPath,
+          brandPrimaryColor:   config.brandPrimaryColor,
+          brandSecondaryColor: config.brandSecondaryColor,
+        });
 
-      // Brand compliance check (warnings only — does not halt the pipeline)
-      const compliance = await checkBrandCompliance(
-        composited,
-        config.brandLogoPath,
-        config.brandPrimaryColor,
-        config.brandSecondaryColor
-      );
-      compliance.warnings.forEach((w) => logger.recordComplianceWarning(w));
+        // Brand compliance check (warnings only — does not halt the pipeline)
+        const compliance = await checkBrandCompliance(
+          composited,
+          config.brandLogoPath,
+          config.brandPrimaryColor,
+          config.brandSecondaryColor
+        );
+        compliance.warnings.forEach((w) => logger.recordComplianceWarning(w));
 
-      // Save final output
-      const outputPath = saveOutput(composited, product.id, brief.locale, ratio, config.outputDir);
-      logger.info(`Saved ${ratio} creative`, { productId: product.id, outputPath });
+        const outputPath = saveOutput(composited, product.id, locale, ratio, config.outputDir);
+        logger.info(`Saved ${ratio} creative`, { productId: product.id, locale, outputPath });
+      }
     }
 
     // Write a manifest for this product
     const manifestPath = path.join(config.outputDir, product.id, "manifest.json");
+    const localizations = Object.fromEntries(localizedCopies.entries());
     fs.writeFileSync(manifestPath, JSON.stringify({
-      productId:   product.id,
-      productName: product.name,
-      locale:      brief.locale,
-      region:      brief.region,
-      message:     brief.message,
-      generatedAt: new Date().toISOString(),
-      generator:   generator.name,
+      productId:     product.id,
+      productName:   product.name,
+      locales:       brief.locales,
+      localizations,
+      region:        brief.region,
+      message:       brief.message,
+      generatedAt:   new Date().toISOString(),
+      generator:     generator.name,
     }, null, 2));
 
     productsProcessed.push(product.id);

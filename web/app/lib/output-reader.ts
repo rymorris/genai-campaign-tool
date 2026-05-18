@@ -17,18 +17,19 @@ export interface RunReport {
 }
 
 export interface ProductManifest {
-  productId:   string;
-  productName: string;
-  locale:      string;
-  region:      string;
-  message:     string;
-  generatedAt: string;
-  generator:   string;
+  productId:      string;
+  productName:    string;
+  locales:        string[];
+  localizations?: Record<string, { localizedProductName: string; localizedMessage: string }>;
+  region:         string;
+  message:        string;
+  generatedAt:    string;
+  generator:      string;
 }
 
 export interface ProductCreatives {
-  manifest:   ProductManifest;
-  ratios:     { ratio: string; relativePath: string }[];
+  manifest: ProductManifest;
+  ratios:   { ratio: string; locale: string; relativePath: string }[];
 }
 
 // Reads run_report.json from the output directory.
@@ -73,6 +74,7 @@ export function readProductCreatives(productId: string): ProductCreatives | null
         // Build a relative path like "hydro-boost-serum/en-US/1x1/final.jpg"
         ratios.push({
           ratio:        ratioDir.replace("x", ":"),  // "1x1" → "1:1" for display
+          locale,
           relativePath: path.relative(OUTPUT_DIR, finalPath),
         });
       }

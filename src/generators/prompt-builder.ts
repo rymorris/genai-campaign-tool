@@ -1,4 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk";
+import OpenAI from "openai";
 import { Product } from "../schema/campaign-brief";
 import { CampaignBrief } from "../schema/campaign-brief";
 
@@ -7,7 +7,7 @@ export interface VisualPrompt {
   stylePrompt:  string;  // Aesthetic modifiers (lighting, mood, technique)
 }
 
-// Calls Claude to convert product + brief context into a structured image-gen prompt.
+// Calls GPT-4o mini to convert product + brief context into a structured image-gen prompt.
 // The system prompt explicitly forbids including any text, headlines, or taglines
 // in the output — text is added at the compositing stage by compositor.ts.
 export async function buildPrompt(
@@ -15,7 +15,7 @@ export async function buildPrompt(
   brief:    CampaignBrief,
   apiKey:   string
 ): Promise<VisualPrompt> {
-  const client = new Anthropic({ apiKey });
+  const client = new OpenAI({ apiKey });
 
   const userMessage = `
 Generate an image generation prompt for the following product and campaign context.
@@ -41,22 +41,22 @@ Respond with a JSON object containing exactly these two fields:
 Respond with only the JSON — no explanation, no markdown fences.
 `.trim();
 
-  const message = await client.messages.create({
-    model:      "claude-opus-4-6",
+  const completion = await client.chat.completions.create({
+    model:      "gpt-4o-mini",
     max_tokens: 512,
     messages:   [{ role: "user", content: userMessage }],
   });
 
-  const content = message.content[0];
-  if (content.type !== "text") {
-    throw new Error("Claude returned a non-text response for prompt building");
+  const content = completion.choices[0].message.content;
+  if (content === null) {
+    throw new Error("OpenAI returned a null response for prompt building");
   }
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(content.text);
+    parsed = JSON.parse(content);
   } catch {
-    throw new Error(`Claude returned invalid JSON for prompt building: ${content.text}`);
+    throw new Error(`OpenAI returned invalid JSON for prompt building: ${content}`);
   }
 
   if (
@@ -65,7 +65,7 @@ Respond with only the JSON — no explanation, no markdown fences.
     typeof (parsed as Record<string, unknown>).visualPrompt !== "string" ||
     typeof (parsed as Record<string, unknown>).stylePrompt  !== "string"
   ) {
-    throw new Error(`Claude response missing required fields: ${content.text}`);
+    throw new Error(`OpenAI response missing required fields: ${content}`);
   }
 
   return parsed as VisualPrompt;

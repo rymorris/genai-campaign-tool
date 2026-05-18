@@ -9,7 +9,6 @@
     "run:pipeline": "ts-node src/index.ts run"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.39.0",
     "@google/generative-ai": "^0.24.0",
     "commander": "^12.1.0",
     "dotenv": "^16.4.7",

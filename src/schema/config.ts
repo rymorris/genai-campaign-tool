@@ -32,14 +32,11 @@ export const ConfigSchema = z.object({
   fireflyClientId:     z.string().optional(),
   fireflyClientSecret: z.string().optional(),
 
-  // Anthropic Claude — required for prompt engineering and legal checks
-  anthropicApiKey: z.string().min(1, "ANTHROPIC_API_KEY is required"),
-
-  // OpenAI — required as Firefly fallback for image generation and outpainting
+  // OpenAI — required for prompt engineering, legal checks, and Firefly fallback
   openaiApiKey: z.string().min(1, "OPENAI_API_KEY is required"),
 
-  // Google Gemini — required for image understanding and bounding box detection
-  googleApiKey: z.string().min(1, "GOOGLE_API_KEY is required"),
+  // Google Gemini — optional; image validation and bounding box detection are skipped when absent
+  googleApiKey: z.string().optional(),
 
   // Brand configuration — optional; brand compliance checks are skipped when absent
   brandPrimaryColor:   z.string().default("#000000"),
@@ -59,7 +56,6 @@ export function loadConfig(assetsDir: string, outputDir: string): Config {
   return ConfigSchema.parse({
     fireflyClientId:     process.env.FIREFLY_CLIENT_ID,
     fireflyClientSecret: process.env.FIREFLY_CLIENT_SECRET,
-    anthropicApiKey:     process.env.ANTHROPIC_API_KEY,
     openaiApiKey:        process.env.OPENAI_API_KEY,
     googleApiKey:        process.env.GOOGLE_API_KEY,
     brandPrimaryColor:   process.env.BRAND_PRIMARY_COLOR,
