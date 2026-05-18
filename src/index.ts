@@ -22,7 +22,7 @@ program
   .option("--output <path>",  "Directory to write generated creatives",       "./output")
   .option("--dry-run",        "Validate inputs and print plan without calling any APIs", false)
   .option("--skip-expand",    "Only generate the 1:1 base image, skip ratio expansion", false)
-  .option("--no-validate",    "Skip the Gemini Vision validation step", false)
+  .option("--no-validate",    "Skip the Gemini Vision validation step")
   .action(async (opts) => {
     // --- Load and validate the campaign brief ---
     const briefPath = path.resolve(opts.brief);
