@@ -76,14 +76,13 @@ async function expandSingleRatio(
   //   16:9 (landscape) — extend to the left  (product stays right-anchored)
   //   9:16 (portrait)  — extend above        (product stays bottom-anchored)
   logger.info(`Expanding to ${ratioKey} via DALL-E outpaint`);
-  return await padAndOutpaint(base, ratioKey, dims, visualPrompt, dalle);
+  return await padAndOutpaint(base, ratioKey, dims, dalle);
 }
 
 async function padAndOutpaint(
   base:         Buffer,
   ratioKey:     AspectRatio,
   dims:         { width: number; height: number },
-  visualPrompt: string,
   dalle:        DallEGenerator
 ): Promise<Buffer> {
   const { width: targetW, height: targetH } = dims;
@@ -141,7 +140,7 @@ async function padAndOutpaint(
     .png()
     .toBuffer();
 
-  const outpainted = await dalle.outpaint(paddedImage, maskBuffer, visualPrompt, targetW, targetH);
+  const outpainted = await dalle.outpaint(paddedImage, maskBuffer, targetW, targetH);
 
   // Resize to exact target dimensions — the API snaps to its nearest supported size,
   // which may not match exactly (e.g. 1536×1024 vs 1920×1080). Cover-crop from center.

@@ -45,7 +45,6 @@ export class DallEGenerator implements ImageGenerator {
   async outpaint(
     paddedImageBuffer: Buffer,
     maskBuffer:        Buffer,
-    prompt:            string,
     width:             number,
     height:            number
   ): Promise<Buffer> {
@@ -56,7 +55,7 @@ export class DallEGenerator implements ImageGenerator {
       model:  "gpt-image-1-mini",
       image:  imageFile,
       mask:   maskFile,
-      prompt: `${prompt}. Seamlessly extend the background to fill the empty area. No text or typography.`,
+      prompt: `Seamlessly extend the background to fill the empty area. No text or typography.`,
       n:      1,
       size:   this.snapToSupportedSize(width, height),
     });
