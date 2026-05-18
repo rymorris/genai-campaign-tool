@@ -80,8 +80,10 @@ program
     }
 
     // --- Load and validate environment config ---
-    const assetsDir = path.resolve(opts.assets);
-    const outputDir = path.resolve(opts.output);
+    const assetsDir    = path.resolve(opts.assets);
+    const baseOutputDir = path.resolve(opts.output);
+    const runId        = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const outputDir    = path.join(baseOutputDir, runId);
     fs.mkdirSync(outputDir, { recursive: true });
 
     let config;

@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 
 // The output/ directory is one level above the web/ directory.
-const OUTPUT_DIR = path.resolve(process.cwd(), "..", "output");
+const BASE_OUTPUT_DIR = path.resolve(process.cwd(), "..", "output");
 
 export interface RunReport {
   briefPath:           string;
@@ -32,36 +32,93 @@ export interface ProductCreatives {
   ratios:   { ratio: string; locale: string; relativePath: string }[];
 }
 
-// Reads run_report.json from the output directory.
-// Returns null if the file doesn't exist yet (pipeline hasn't run).
-export function readRunReport(): RunReport | null {
-  const reportPath = path.join(OUTPUT_DIR, "run_report.json");
-  if (!fs.existsSync(reportPath)) return null;
-  return JSON.parse(fs.readFileSync(reportPath, "utf-8")) as RunReport;
+export interface RunSummary {
+  runId:    string;
+  report:   RunReport;
+  products: string[];
 }
 
-// Returns a list of product IDs that have an output folder with a manifest.
-export function listProducts(): string[] {
-  if (!fs.existsSync(OUTPUT_DIR)) return [];
-  return fs.readdirSync(OUTPUT_DIR).filter((name) => {
-    const manifestPath = path.join(OUTPUT_DIR, name, "manifest.json");
-    return fs.statSync(path.join(OUTPUT_DIR, name)).isDirectory() &&
-           fs.existsSync(manifestPath);
+// Returns the most recent timestamped run directory (the one with the newest name
+// that also contains a run_report.json). ISO timestamp names sort lexicographically.
+function getLatestRunDir(): string | null {
+  if (!fs.existsSync(BASE_OUTPUT_DIR)) return null;
+  const dirs = fs.readdirSync(BASE_OUTPUT_DIR)
+    .filter((n) => {
+      const p = path.join(BASE_OUTPUT_DIR, n);
+      return fs.statSync(p).isDirectory() &&
+             fs.existsSync(path.join(p, "run_report.json"));
+    })
+    .sort()
+    .reverse();
+  return dirs.length ? path.join(BASE_OUTPUT_DIR, dirs[0]) : null;
+}
+
+function resolveRunDir(runId?: string): string | null {
+  if (runId) {
+    const p = path.join(BASE_OUTPUT_DIR, runId);
+    return fs.existsSync(p) ? p : null;
+  }
+  return getLatestRunDir();
+}
+
+function listProductsInDir(runDir: string): string[] {
+  return fs.readdirSync(runDir).filter((name) => {
+    const p = path.join(runDir, name);
+    return fs.statSync(p).isDirectory() &&
+           fs.existsSync(path.join(p, "manifest.json"));
   });
 }
 
+// Returns all run summaries sorted newest-first.
+export function listAllRuns(): RunSummary[] {
+  if (!fs.existsSync(BASE_OUTPUT_DIR)) return [];
+  return fs.readdirSync(BASE_OUTPUT_DIR)
+    .filter((n) => {
+      const p = path.join(BASE_OUTPUT_DIR, n);
+      return fs.statSync(p).isDirectory() &&
+             fs.existsSync(path.join(p, "run_report.json"));
+    })
+    .sort()
+    .reverse()
+    .map((runId) => {
+      const runDir = path.join(BASE_OUTPUT_DIR, runId);
+      const report = JSON.parse(
+        fs.readFileSync(path.join(runDir, "run_report.json"), "utf-8")
+      ) as RunReport;
+      return { runId, report, products: listProductsInDir(runDir) };
+    });
+}
+
+// Reads run_report.json from the latest run directory.
+// Returns null if no runs exist yet.
+export function readRunReport(): RunReport | null {
+  const runDir = getLatestRunDir();
+  if (!runDir) return null;
+  return JSON.parse(fs.readFileSync(path.join(runDir, "run_report.json"), "utf-8")) as RunReport;
+}
+
+// Returns a list of product IDs from the latest run that have a manifest.
+export function listProducts(): string[] {
+  const runDir = getLatestRunDir();
+  if (!runDir) return [];
+  return listProductsInDir(runDir);
+}
+
 // Reads the manifest and finds all generated final.jpg files for a product.
-// Returns relative paths suitable for use in the /api/image route.
-export function readProductCreatives(productId: string): ProductCreatives | null {
-  const productDir   = path.join(OUTPUT_DIR, productId);
+// If runId is provided, reads from that specific run; otherwise uses the latest run.
+// Returns relative paths (including the run ID segment) suitable for use in the /api/image route.
+export function readProductCreatives(productId: string, runId?: string): ProductCreatives | null {
+  const runDir = resolveRunDir(runId);
+  if (!runDir) return null;
+
+  const productDir   = path.join(runDir, productId);
   const manifestPath = path.join(productDir, "manifest.json");
 
   if (!fs.existsSync(manifestPath)) return null;
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8")) as ProductManifest;
-  const ratios:   { ratio: string; relativePath: string }[] = [];
+  const ratios:   { ratio: string; locale: string; relativePath: string }[] = [];
 
-  // Walk locale → ratio directories looking for final.jpg
   if (!fs.existsSync(productDir)) return { manifest, ratios };
 
   for (const locale of fs.readdirSync(productDir)) {
@@ -71,11 +128,10 @@ export function readProductCreatives(productId: string): ProductCreatives | null
     for (const ratioDir of fs.readdirSync(localeDir)) {
       const finalPath = path.join(localeDir, ratioDir, "final.jpg");
       if (fs.existsSync(finalPath)) {
-        // Build a relative path like "hydro-boost-serum/en-US/1x1/final.jpg"
         ratios.push({
-          ratio:        ratioDir.replace("x", ":"),  // "1x1" → "1:1" for display
+          ratio:        ratioDir.replace("x", ":"),
           locale,
-          relativePath: path.relative(OUTPUT_DIR, finalPath),
+          relativePath: path.relative(BASE_OUTPUT_DIR, finalPath),
         });
       }
     }
@@ -87,9 +143,8 @@ export function readProductCreatives(productId: string): ProductCreatives | null
 // Returns the absolute filesystem path for an image given its relative path.
 // Used by the /api/image route to serve files from disk.
 export function resolveImagePath(relativePath: string): string {
-  // Prevent directory traversal — relativePath must stay within OUTPUT_DIR
-  const resolved = path.resolve(OUTPUT_DIR, relativePath);
-  if (!resolved.startsWith(OUTPUT_DIR)) {
+  const resolved = path.resolve(BASE_OUTPUT_DIR, relativePath);
+  if (!resolved.startsWith(BASE_OUTPUT_DIR + path.sep)) {
     throw new Error("Invalid image path: attempted directory traversal");
   }
   return resolved;

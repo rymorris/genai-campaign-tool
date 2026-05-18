@@ -11,12 +11,14 @@ const RATIO_WIDTHS: Record<string, string> = {
 };
 
 interface PageProps {
-  params: Promise<{ productId: string }>;
+  params:       Promise<{ productId: string }>;
+  searchParams: Promise<{ run?: string }>;
 }
 
-export default async function ProductPage({ params }: PageProps) {
-  const { productId } = await params;
-  const creatives = readProductCreatives(productId);
+export default async function ProductPage({ params, searchParams }: PageProps) {
+  const { productId }  = await params;
+  const { run: runId } = await searchParams;
+  const creatives = readProductCreatives(productId, runId);
 
   if (!creatives) notFound();
 
@@ -42,7 +44,7 @@ export default async function ProductPage({ params }: PageProps) {
     <div>
       {/* Breadcrumb */}
       <div style={{ marginBottom: 20, fontSize: 13, color: "var(--text-muted)" }}>
-        <Link href="/">Run Report</Link>
+        <Link href="/">Runs</Link>
         <span style={{ margin: "0 8px" }}>›</span>
         <span style={{ color: "var(--text)" }}>{manifest.productName}</span>
       </div>

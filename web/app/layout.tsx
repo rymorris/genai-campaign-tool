@@ -22,7 +22,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <span style={{ color: "var(--accent)" }}>●</span> Creative Pipeline
           </a>
           <span style={{ color: "var(--border)" }}>|</span>
-          <a href="/" style={{ color: "var(--text-muted)", fontSize: 13 }}>Run Report</a>
         </nav>
         <main style={{ maxWidth: 1100, margin: "0 auto", padding: "32px 24px" }}>
           {children}
